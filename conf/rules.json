@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "high_value_patterns": [
+    "ghp_",
+    "",
+    "xoxb-",
+    "AKIA",
+    "-----BEGIN"
+  ],
+  "medium_name_patterns": [
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "API_KEY",
+    "CREDENTIAL",
+    "PRIVATE"
+  ],
+  "allowlist": [
+    "SSH_AUTH_SOCK",
+    "GPG_AGENT_INFO",
+    "KEYTIMEOUT",
+    "LESSKEY"
+  ]
+}
