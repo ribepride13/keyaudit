@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# keyaudit: audit shell profiles for exported secret-like variables.
+set -u
+
+PROG=${0##*/}
+ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+RULES_FILE="$ROOT_DIR/conf/rules.json"
+FORMAT="table"
+STRICT=0
+QUIET=0
+
+# shellcheck source=/dev/null
+. "$ROOT_DIR/lib/scan.sh"
+# shellcheck source=/dev/null
+. "$ROOT_DIR/lib/report.sh"
+
+usage() {
+  cat <<'USAGE'
+usage: keyaudit [options] [file ...]
+
+  -r, --rules PATH    rule file (default: conf/rules.json)
+  -f, --format FMT    table or csv (default: table)
+  -s, --strict        exit 1 when any finding scores high
+  -q, --quiet         suppress the summary line
+  -h, --help          print this text
+
+With no file arguments the usual bash and zsh startup files are read.
+USAGE
+}
+
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -r|--rules)
+      [ "$#" -ge 2 ] || { printf '%s: %s needs a value\n' "$PROG" "$1" >&2; exit 2; }
+      RULES_FILE=$2
+      shift 2
+      ;;
+    -f|--format)
+      [ "$#" -ge 2 ] || { printf '%s: %s needs a value\n' "$PROG" "$1" >&2; exit 2; }
+      FORMAT=$2
+      shift 2
+      ;;
+    -s|--strict)
+      STRICT=1
+      shift
+      ;;
+    -q|--quiet)
+      QUIET=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      printf '%s: unknown option %s\n' "$PROG" "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+case $FORMAT in
+  table|csv) ;;
+  *)
+    printf '%s: unsupported format %s\n' "$PROG" "$FORMAT" >&2
+    exit 2
+    ;;
+esac
+
+if [ ! -r "$RULES_FILE" ]; then
+  printf '%s: cannot read rules at %s\n' "$PROG" "$RULES_FILE" >&2
+  exit 2
+fi
+
+scan_load_rules "$RULES_FILE"
+
+FILES=()
+if [ "$#" -gt 0 ]; then
+  FILES=("$@")
+else
+  while IFS= read -r found; do
+    FILES+=("$found")
+  done < <(scan_default_files)
+fi
+
+if [ "${#FILES[@]}" -eq 0 ]; then
+  printf '%s: no profile files to audit\n' "$PROG" >&2
+  exit 2
+fi
+
+if [ "$FORMAT" = csv ]; then
+  report_csv_header
+else
+  report_table_header
+fi
+
+TOTAL=0
+HIGH=0
+MISSING=0
+for file in "${FILES[@]}"; do
+  if [ ! -r "$file" ]; then
+    printf '%s: skipping unreadable file %s\n' "$PROG" "$file" >&2
+    MISSING=$((MISSING + 1))
+    continue
+  fi
+  while IFS='|' read -r lineno name value; do
+    [ -n "$name" ] || continue
+    severity=$(scan_severity "$name" "$value")
+    [ "$severity" = none ] && continue
+    preview=$(scan_preview "$value")
+    TOTAL=$((TOTAL + 1))
+    [ "$severity" = high ] && HIGH=$((HIGH + 1))
+    if [ "$FORMAT" = csv ]; then
+      report_csv_row "$file" "$lineno" "$name" "$severity" "$preview"
+    else
+      report_table_row "$file" "$lineno" "$name" "$severity" "$preview"
+    fi
+  done < <(scan_export_lines "$file")
+done
+
+if [ "$QUIET" -eq 0 ]; then
+  report_summary "$TOTAL" "$HIGH" "$MISSING"
+fi
+
+if [ "$STRICT" -eq 1 ] && [ "$HIGH" -gt 0 ]; then
+  exit 1
+fi
+exit 0
